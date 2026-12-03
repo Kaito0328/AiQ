@@ -32,8 +32,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Keep in sync with backend/rust-toolchain.toml and backend/Dockerfile.
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.89.0
 
       # Rust専用のキャッシュアクションを利用して記述をシンプルにします
       - name: Cache Rust dependencies

@@ -1,6 +1,7 @@
 # --- 基本ツールをインストールするベース ---
-FROM rust:1-bookworm AS chef
-RUN cargo install cargo-chef
+# sqlx 0.7.4 fails to compile with newer Rust never-type inference; keep this in sync with CI.
+FROM rust:1.89.0-bookworm AS chef
+RUN cargo install cargo-chef --locked
 WORKDIR /app/backend
 
 # --- キャッシュ用の準備ステージ ---
@@ -38,11 +39,11 @@ EXPOSE 8080
 CMD ["./backend"]
 
 # --- ローカル開発用ステージ ---
-FROM rust:1-bookworm AS development
+FROM rust:1.89.0-bookworm AS development
 WORKDIR /workspace/backend
 # ホットリロード用のcargo-watchと、マイグレーション用のsqlx-cliをインストール
-RUN cargo install cargo-watch
-RUN cargo install sqlx-cli --no-default-features --features native-tls,postgres
+RUN cargo install cargo-watch --locked
+RUN cargo install sqlx-cli --locked --no-default-features --features native-tls,postgres
 EXPOSE 8080
 # 起動コマンドはdocker-compose.ymlで上書きされます
 CMD ["tail", "-f", "/dev/null"]
