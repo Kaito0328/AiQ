@@ -87,6 +87,7 @@ export function CollectionCard({
   const actionId = syncStatus?.actionId;
 
   const isOwner = user?.id === collection.userId;
+  const isSelecting = isSelectionMode || selectable;
   const isFavorited = isFavoritedOverride ?? (collection.isFavorited || false);
   const favCount = favCountOverride ?? (collection.favoriteCount || 0);
   const isOpen = isOpenOverride ?? collection.isOpen;
@@ -415,9 +416,15 @@ export function CollectionCard({
               className={cn(
                 "py-3 px-1 transition-colors group/list-item border-b border-surface-muted/50 last:border-b-0",
                 selected && "bg-brand-primary/5",
+                isSelecting &&
+                  "flex-col items-stretch gap-1 sm:flex-row sm:items-center sm:gap-md",
               )}
             >
-              <Flex gap="sm" align="center" className="flex-1 min-w-0">
+              <Flex
+                gap="sm"
+                align="center"
+                className={cn("flex-1 min-w-0", isSelecting && "w-full sm:w-auto")}
+              >
                 {(isSelectionMode || selectable) && (
                   <Checkbox
                     checked={selected}
@@ -445,7 +452,11 @@ export function CollectionCard({
                     weight={selected ? "bold" : "medium"}
                     variant="detail"
                     color={selected ? "primary" : "primary"}
-                    className="truncate"
+                    className={cn(
+                      isSelecting
+                        ? "text-base leading-snug line-clamp-2 sm:text-sm sm:line-clamp-1"
+                        : "truncate",
+                    )}
                   >
                     {collection.name}
                   </Text>
@@ -472,7 +483,14 @@ export function CollectionCard({
                 </Stack>
               </Flex>
 
-              <Flex gap="xs" align="center" className="shrink-0 sm:gap-md">
+              <Flex
+                gap="xs"
+                align="center"
+                className={cn(
+                  "shrink-0 sm:gap-md",
+                  isSelecting && "w-full justify-end sm:w-auto",
+                )}
+              >
                 {!hideExtras && isOwner && (
                   <Flex
                     gap="xs"
