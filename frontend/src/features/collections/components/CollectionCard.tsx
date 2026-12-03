@@ -110,6 +110,7 @@ export function CollectionCard({
               size={size}
               className={cn(
                 "transition-colors",
+                size === 9 && "sm:w-[11px] sm:h-[11px]",
                 filled
                   ? "text-amber-400 fill-amber-400"
                   : "text-slate-300 dark:text-slate-600",
@@ -245,6 +246,7 @@ export function CollectionCard({
         )}
       >
         <Card
+          padding={displayMode === "list" && isSelecting ? "none" : "md"}
           border={
             hasError
               ? "danger"
@@ -417,13 +419,13 @@ export function CollectionCard({
                 "py-3 px-1 transition-colors group/list-item border-b border-surface-muted/50 last:border-b-0",
                 selected && "bg-brand-primary/5",
                 isSelecting &&
-                  "flex-col items-stretch gap-1 sm:flex-row sm:items-center sm:gap-md",
+                  "py-2 flex-row items-start gap-2 sm:py-3 sm:items-center sm:gap-md",
               )}
             >
               <Flex
                 gap="sm"
                 align="center"
-                className={cn("flex-1 min-w-0", isSelecting && "w-full sm:w-auto")}
+                className="flex-1 min-w-0"
               >
                 {(isSelectionMode || selectable) && (
                   <Checkbox
@@ -454,12 +456,32 @@ export function CollectionCard({
                     color={selected ? "primary" : "primary"}
                     className={cn(
                       isSelecting
-                        ? "text-base leading-snug line-clamp-2 sm:text-sm sm:line-clamp-1"
+                        ? collection.name.length > 20
+                          ? "text-[11px] leading-tight truncate sm:text-sm"
+                          : "text-xs leading-tight truncate sm:text-sm"
                         : "truncate",
                     )}
+                    title={collection.name}
                   >
                     {collection.name}
                   </Text>
+                  {isSelecting && (
+                    <Flex
+                      gap="sm"
+                      align="center"
+                      className="sm:hidden text-slate-500"
+                    >
+                      <View title={`難易度 ${normalizedDifficulty}/5`}>
+                        {renderDifficultyStars(9)}
+                      </View>
+                      <Flex gap="xs" align="center">
+                        <Book size={12} className="text-brand-primary" />
+                        <Text variant="xs" color="secondary" className="tabular-nums">
+                          {collection.questionCount || 0}
+                        </Text>
+                      </Flex>
+                    </Flex>
+                  )}
                   {tags.length > 0 && (
                     <Flex gap="xs" align="center" className="min-w-0">
                       {tags.slice(0, 2).map((tag) => (
@@ -486,10 +508,7 @@ export function CollectionCard({
               <Flex
                 gap="xs"
                 align="center"
-                className={cn(
-                  "shrink-0 sm:gap-md",
-                  isSelecting && "w-full justify-end sm:w-auto",
-                )}
+                className={cn("shrink-0 sm:gap-md", isSelecting && "gap-1")}
               >
                 {!hideExtras && isOwner && (
                   <Flex
@@ -513,24 +532,42 @@ export function CollectionCard({
                   </Flex>
                 )}
 
-                <Flex className="w-9 sm:w-[76px] justify-end">
-                  <Text
-                    variant="xs"
-                    color="secondary"
-                    title={`難易度 ${normalizedDifficulty}/5`}
-                    className="sm:hidden tabular-nums"
-                  >
-                    {normalizedDifficulty}/5
-                  </Text>
-                  <View className="hidden sm:flex">
-                    {renderDifficultyStars(11)}
-                  </View>
+                <Flex
+                  className={cn(
+                    isSelecting
+                      ? "hidden sm:flex sm:w-[76px]"
+                      : "w-9 sm:w-[76px]",
+                    "sm:w-[76px] justify-end",
+                  )}
+                >
+                  {isSelecting ? (
+                    <View title={`難易度 ${normalizedDifficulty}/5`}>
+                      {renderDifficultyStars(9)}
+                    </View>
+                  ) : (
+                    <>
+                      <Text
+                        variant="xs"
+                        color="secondary"
+                        title={`難易度 ${normalizedDifficulty}/5`}
+                        className="sm:hidden tabular-nums"
+                      >
+                        {normalizedDifficulty}/5
+                      </Text>
+                      <View className="hidden sm:flex">
+                        {renderDifficultyStars(11)}
+                      </View>
+                    </>
+                  )}
                 </Flex>
                 <Flex
                   gap="xs"
                   align="center"
                   justify="end"
-                  className="opacity-70 w-10 sm:w-[58px]"
+                  className={cn(
+                    "opacity-70 w-10 sm:w-[58px]",
+                    isSelecting && "hidden sm:flex",
+                  )}
                 >
                   <Book size={12} className="text-brand-primary" />
                   <Text variant="xs" color="secondary" className="tabular-nums">
