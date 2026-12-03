@@ -17,12 +17,13 @@ import { CollectionCard } from '@/src/features/collections/components/Collection
 import { QuizOptionModal } from '@/src/features/quiz/components/QuizOptionModal';
 import { startCasualQuiz } from '@/src/features/quiz/api';
 import { useAuth } from '@/src/shared/auth/useAuth';
-import { FolderOpen, Play, Plus } from 'lucide-react';
+import { Check, FolderOpen, Play, Plus } from 'lucide-react';
 import { useUserCollections } from '@/src/features/collections/hooks/useCollections';
 import { Card } from '@/src/design/baseComponents/Card';
 import { cn } from '@/src/shared/utils/cn';
 import { AddToSetModal } from '@/src/features/collectionSets/components/AddToSetModal';
-import { FilterCondition, SortCondition, FilterNode } from '@/src/entities/quiz';
+import { FilterCondition, SortCondition, FilterNode, QuizMode } from '@/src/entities/quiz';
+import { Checkbox } from '@/src/design/baseComponents/Checkbox';
 
 export default function CollectionSetPage() {
     const params = useParams();
@@ -30,17 +31,26 @@ export default function CollectionSetPage() {
     const { user } = useAuth();
     const setId = params.setId as string;
 
-    const { set, collections, loading, error, removeCollection, addCollection } = useCollectionSet(setId);
+    const { set, collections, loading, error, removeCollection, addCollections } = useCollectionSet(setId);
     const { collections: myCollections } = useUserCollections(user?.id);
 
     const [showQuizOptions, setShowQuizOptions] = useState(false);
     const [isStartingQuiz, setIsStartingQuiz] = useState(false);
     const [showAddModal, setShowAddModal] = useState(false);
     const [collectionToAddToSet, setCollectionToAddToSet] = useState<string | null>(null);
+    const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
+    const [isAddingCollections, setIsAddingCollections] = useState(false);
+    const [addCollectionsError, setAddCollectionsError] = useState<string | null>(null);
 
     const isOwner = !!(user && set && user.id === set.userId);
 
-    const handleStartQuiz = async (filterNode: FilterNode | undefined, sorts: SortCondition[], limit: number) => {
+    const handleStartQuiz = async (
+        filterNode: FilterNode | undefined,
+        sorts: SortCondition[],
+        limit: number,
+        preferredMode: QuizMode = 'fourChoice',
+        dummyCharCount = 6,
+    ) => {
         setIsStartingQuiz(true);
         try {
             const resp = await startCasualQuiz({
@@ -48,7 +58,9 @@ export default function CollectionSetPage() {
                 collectionSetId: setId,
                 filterNode,
                 sorts,
-                limit
+                limit,
+                preferredMode,
+                dummyCharCount,
             });
             if (typeof window !== 'undefined') {
                 sessionStorage.setItem('quizData', JSON.stringify(resp));
@@ -84,6 +96,40 @@ export default function CollectionSetPage() {
     const availableCollections = myCollections.filter(
         mc => !collections.some(c => c.id === mc.id)
     );
+
+    const toggleCollectionSelection = (collectionId: string) => {
+        setSelectedCollectionIds((current) =>
+            current.includes(collectionId)
+                ? current.filter((id) => id !== collectionId)
+                : [...current, collectionId],
+        );
+        setAddCollectionsError(null);
+    };
+
+    const handleAddSelectedCollections = async () => {
+        if (selectedCollectionIds.length === 0 || isAddingCollections) return;
+
+        setIsAddingCollections(true);
+        setAddCollectionsError(null);
+        try {
+            const failedIds = await addCollections(selectedCollectionIds, collections.length);
+            if (failedIds.length > 0) {
+                setSelectedCollectionIds(failedIds);
+                setAddCollectionsError(
+                    `${failedIds.length}件を追加できませんでした。選択を確認して再試行してください。`,
+                );
+                return;
+            }
+
+            setSelectedCollectionIds([]);
+            setShowAddModal(false);
+        } catch (err) {
+            logger.error('Failed to add selected collections to set', err);
+            setAddCollectionsError('追加に失敗しました。時間をおいて再試行してください。');
+        } finally {
+            setIsAddingCollections(false);
+        }
+    };
 
     return (
         <View className="min-h-screen bg-surface-muted pb-20">
@@ -180,7 +226,7 @@ export default function CollectionSetPage() {
                         <View className="p-6 border-b border-surface-muted bg-surface-base">
                             <Flex justify="between" align="center">
                                 <Text variant="h3" weight="bold">コレクションをセットに追加</Text>
-                                <Button variant="ghost" size="sm" onClick={() => setShowAddModal(false)}>
+                                <Button variant="ghost" size="sm" disabled={isAddingCollections} onClick={() => setShowAddModal(false)}>
                                     閉じる
                                 </Button>
                             </Flex>
@@ -197,13 +243,24 @@ export default function CollectionSetPage() {
                                         <Card
                                             key={mc.id}
                                             padding="sm"
-                                            className="hover:border-brand-primary cursor-pointer transition-colors border border-surface-muted"
-                                            onClick={() => {
-                                                addCollection(mc.id, collections.length);
-                                                setShowAddModal(false);
-                                            }}
+                                            className={cn(
+                                                "cursor-pointer transition-colors border",
+                                                selectedCollectionIds.includes(mc.id)
+                                                    ? "border-brand-primary bg-brand-primary/5"
+                                                    : "border-surface-muted hover:border-brand-primary/60",
+                                            )}
+                                            onClick={() => toggleCollectionSelection(mc.id)}
                                         >
                                             <Flex gap="sm" align="center">
+                                                <Checkbox
+                                                    checked={selectedCollectionIds.includes(mc.id)}
+                                                    onChange={(event) => {
+                                                        event.stopPropagation();
+                                                        toggleCollectionSelection(mc.id);
+                                                    }}
+                                                    onClick={(event) => event.stopPropagation()}
+                                                    className="shrink-0"
+                                                />
                                                 <View className="w-10 h-10 rounded bg-brand-primary/10 flex items-center justify-center text-brand-primary shrink-0">
                                                     <FolderOpen size={20} />
                                                 </View>
@@ -213,12 +270,37 @@ export default function CollectionSetPage() {
                                                         {mc.questionCount || 0} 問
                                                     </Text>
                                                 </Stack>
-                                                <Plus size={18} className="text-brand-primary" />
+                                                {selectedCollectionIds.includes(mc.id)
+                                                    ? <Check size={18} className="text-brand-primary shrink-0" />
+                                                    : <Plus size={18} className="text-brand-primary shrink-0" />}
                                             </Flex>
                                         </Card>
                                     ))}
                                 </Grid>
                             )}
+                        </View>
+                        <View className="p-4 border-t border-surface-muted bg-surface-base">
+                            <Flex justify="between" align="center" gap="md" className="flex-col sm:flex-row">
+                                <Stack gap="xs" className="w-full min-w-0">
+                                    <Text variant="xs" color="secondary">
+                                        {selectedCollectionIds.length}件選択中
+                                    </Text>
+                                    {addCollectionsError && (
+                                        <Text variant="xs" color="danger" role="alert">
+                                            {addCollectionsError}
+                                        </Text>
+                                    )}
+                                </Stack>
+                                <Button
+                                    variant="solid"
+                                    disabled={selectedCollectionIds.length === 0 || isAddingCollections}
+                                    loading={isAddingCollections}
+                                    onClick={handleAddSelectedCollections}
+                                    className="w-full sm:w-auto shrink-0"
+                                >
+                                    選択したコレクションを追加
+                                </Button>
+                            </Flex>
                         </View>
                     </Card>
                 </View>

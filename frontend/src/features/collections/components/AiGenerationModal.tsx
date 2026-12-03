@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { logger } from "@/src/shared/utils/logger";
 import { Modal } from "@/src/design/baseComponents/Modal";
 import { Stack } from "@/src/design/primitives/Stack";
 import { Text } from "@/src/design/baseComponents/Text";
@@ -26,6 +27,11 @@ import { useAiGeneration } from "../hooks/useAiGeneration";
 import { useToast } from "@/src/shared/contexts/ToastContext";
 import { cn } from "@/src/shared/utils/cn";
 import { AiUsageDisplay } from "./AiUsageDisplay";
+import {
+  isPdfFile,
+  MAX_PDF_SIZE_BYTES,
+  readPdfAsBase64,
+} from "@/src/shared/utils/pdf";
 
 interface AiGenerationModalProps {
   isOpen: boolean;
@@ -50,7 +56,7 @@ export function AiGenerationModal({
   const [count, setCount] = useState(initialCount || 5);
   const [explanationLanguage, setExplanationLanguage] = useState("");
   const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [pdfBase64, setPdfBase64] = useState<string | null>(null);
+  const [isPreparingPdf, setIsPreparingPdf] = useState(false);
   const [questionFormat, setQuestionFormat] = useState("");
   const [answerFormat, setAnswerFormat] = useState("");
   const [exampleQuestion, setExampleQuestion] = useState("");
@@ -67,17 +73,21 @@ export function AiGenerationModal({
     }
   }, [isOpen, initialPrompt, initialCount]);
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
-    if (selectedFile && selectedFile.type === "application/pdf") {
+    e.target.value = "";
+    if (selectedFile && isPdfFile(selectedFile)) {
+      if (selectedFile.size > MAX_PDF_SIZE_BYTES) {
+        setPdfFile(null);
+        showToast({
+          message: "PDFは10MB以下のファイルを選択してください。",
+          variant: "warning",
+        });
+        return;
+      }
       setPdfFile(selectedFile);
-      const reader = new FileReader();
-      reader.readAsDataURL(selectedFile);
-      reader.onload = () => {
-        const base64 = reader.result as string;
-        setPdfBase64(base64.split(",")[1]);
-      };
     } else if (selectedFile) {
+      setPdfFile(null);
       showToast({
         message: "PDFファイルを選択してください",
         variant: "warning",
@@ -85,7 +95,7 @@ export function AiGenerationModal({
     }
   };
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
     if (!prompt.trim() && !pdfFile) {
       showToast({
         message: "トピック、指示、またはPDFを入力してください",
@@ -93,17 +103,29 @@ export function AiGenerationModal({
       });
       return;
     }
-    generate({
-      prompt,
-      count,
-      collectionDifficulty,
-      pdfData: pdfBase64 || undefined,
-      questionFormat: questionFormat || undefined,
-      answerFormat: answerFormat || undefined,
-      exampleQuestion: exampleQuestion || undefined,
-      exampleAnswer: exampleAnswer || undefined,
-      explanationLanguage: explanationLanguage || undefined,
-    });
+    setIsPreparingPdf(true);
+    try {
+      const pdfData = pdfFile ? await readPdfAsBase64(pdfFile) : undefined;
+      generate({
+        prompt,
+        count,
+        collectionDifficulty,
+        pdfData,
+        questionFormat: questionFormat || undefined,
+        answerFormat: answerFormat || undefined,
+        exampleQuestion: exampleQuestion || undefined,
+        exampleAnswer: exampleAnswer || undefined,
+        explanationLanguage: explanationLanguage || undefined,
+      });
+    } catch (err) {
+      logger.error("Failed to read PDF for AI generation", err);
+      showToast({
+        message: err instanceof Error ? err.message : "PDFの読み込みに失敗しました。",
+        variant: "danger",
+      });
+    } finally {
+      setIsPreparingPdf(false);
+    }
   };
 
   const handleClose = () => {
@@ -152,7 +174,7 @@ export function AiGenerationModal({
                     <input
                       id="pdf-modal-upload"
                       type="file"
-                      accept=".pdf"
+                      accept="application/pdf,.pdf"
                       className="hidden"
                       onChange={handleFileChange}
                     />
@@ -166,13 +188,12 @@ export function AiGenerationModal({
                         >
                           {pdfFile.name}
                         </Text>
-                        <Button
+                          <Button
                           size="sm"
                           variant="ghost"
                           onClick={(e) => {
                             e.stopPropagation();
                             setPdfFile(null);
-                            setPdfBase64(null);
                           }}
                           className="p-1 h-auto"
                         >
@@ -274,7 +295,12 @@ export function AiGenerationModal({
               <Button variant="ghost" onClick={onClose}>
                 キャンセル
               </Button>
-              <Button variant="solid" onClick={handleGenerate}>
+              <Button
+                variant="solid"
+                onClick={handleGenerate}
+                disabled={isPreparingPdf}
+                loading={isPreparingPdf}
+              >
                 <Flex as="span" gap="xs" align="center">
                   <Sparkles size={18} />
                   生成を開始

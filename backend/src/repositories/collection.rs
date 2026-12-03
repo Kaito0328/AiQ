@@ -1,8 +1,60 @@
 use crate::models::collection::Collection;
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 pub struct CollectionRepository;
+
+#[derive(Debug)]
+pub enum CollectionWriteError {
+    DuplicateName,
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for CollectionWriteError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+pub fn normalize_collection_name(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+async fn lock_and_check_name(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+    normalized_name: &str,
+    except_collection_id: Option<Uuid>,
+) -> Result<(), CollectionWriteError> {
+    // A user-wide lock also serializes simultaneous renames (including A↔B swaps).
+    let lock_key = format!("collection-names:{user_id}");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(lock_key)
+        .fetch_one(&mut **tx)
+        .await?;
+
+    let existing = sqlx::query("SELECT id, name FROM collections WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_all(&mut **tx)
+        .await?;
+
+    for row in existing {
+        let id: Uuid = row.try_get("id")?;
+        if Some(id) == except_collection_id {
+            continue;
+        }
+
+        let name: String = row.try_get("name")?;
+        if normalize_collection_name(&name) == normalized_name {
+            return Err(CollectionWriteError::DuplicateName);
+        }
+    }
+
+    Ok(())
+}
 
 impl CollectionRepository {
     // 問題集と統計情報を同時に作成
@@ -13,8 +65,11 @@ impl CollectionRepository {
         description_text: Option<String>,
         is_open: bool,
         default_mode: String,
-    ) -> Result<Collection, sqlx::Error> {
+    ) -> Result<Collection, CollectionWriteError> {
         let mut tx = pool.begin().await?;
+        let name = name.trim().to_string();
+        let normalized_name = normalize_collection_name(&name);
+        lock_and_check_name(&mut tx, user_id, &normalized_name, None).await?;
 
         // 1. 問題集本体の作成
         let collection = sqlx::query_file_as!(
@@ -45,12 +100,12 @@ impl CollectionRepository {
         collection_id: Uuid,
         requester_id: Option<Uuid>,
     ) -> Result<crate::dtos::collection_dto::CollectionResponse, sqlx::Error> {
-        let collection = sqlx::query_file_as!(
+        let collection = sqlx::query_as::<
+            _,
             crate::dtos::collection_dto::CollectionResponse,
-            "src/queries/collections/find_by_id_as_response.sql",
-            collection_id,
-            requester_id
-        )
+        >(include_str!("../queries/collections/find_by_id_as_response.sql"))
+        .bind(collection_id)
+        .bind(requester_id)
         .fetch_one(pool)
         .await?;
 
@@ -91,12 +146,12 @@ impl CollectionRepository {
         user_id: Uuid,
         requester_id: Option<Uuid>,
     ) -> Result<Vec<crate::dtos::collection_dto::CollectionResponse>, sqlx::Error> {
-        let collections = sqlx::query_file_as!(
+        let collections = sqlx::query_as::<
+            _,
             crate::dtos::collection_dto::CollectionResponse,
-            "src/queries/collections/find_by_user_id_as_response.sql",
-            user_id,
-            requester_id
-        )
+        >(include_str!("../queries/collections/find_by_user_id_as_response.sql"))
+        .bind(user_id)
+        .bind(requester_id)
         .fetch_all(pool)
         .await?;
 
@@ -112,7 +167,27 @@ impl CollectionRepository {
         description_text: Option<String>,
         is_open: bool,
         default_mode: String,
-    ) -> Result<Collection, sqlx::Error> {
+    ) -> Result<Collection, CollectionWriteError> {
+        let mut tx = pool.begin().await?;
+        let name = name.trim().to_string();
+        let current_name: String = sqlx::query_scalar(
+            "SELECT name FROM collections WHERE id = $1 AND user_id = $2 FOR UPDATE",
+        )
+        .bind(collection_id)
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if normalize_collection_name(&current_name) != normalize_collection_name(&name) {
+            lock_and_check_name(
+                &mut tx,
+                user_id,
+                &normalize_collection_name(&name),
+                Some(collection_id),
+            )
+            .await?;
+        }
+
         let collection = sqlx::query_file_as!(
             Collection,
             "src/queries/collections/update_collection.sql",
@@ -123,8 +198,10 @@ impl CollectionRepository {
             collection_id,
             user_id
         )
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
+
+        tx.commit().await?;
 
         Ok(collection)
     }
@@ -149,7 +226,7 @@ impl CollectionRepository {
         pool: &PgPool,
         user_id: Uuid,
         items: Vec<crate::dtos::collection_dto::UpsertCollectionItem>,
-    ) -> Result<Vec<Collection>, sqlx::Error> {
+    ) -> Result<Vec<Collection>, CollectionWriteError> {
         if items.is_empty() {
             return Ok(Vec::new());
         }
@@ -165,6 +242,14 @@ impl CollectionRepository {
             if is_new {
                 // INSERT
                 let name = item.name.unwrap_or_else(|| "Untitled".to_string());
+                let name = name.trim().to_string();
+                lock_and_check_name(
+                    &mut tx,
+                    user_id,
+                    &normalize_collection_name(&name),
+                    None,
+                )
+                .await?;
                 let is_open = item.is_open.unwrap_or(false);
                 let default_mode = item.default_mode.unwrap_or_else(|| "omakase".to_string());
 
@@ -185,11 +270,35 @@ impl CollectionRepository {
                 new_ids.push(item_id);
             } else {
                 // UPDATE
+                let item_name = item.name.map(|name| name.trim().to_string());
+                if let Some(name) = &item_name {
+                    let current_name: Option<String> = sqlx::query_scalar(
+                        "SELECT name FROM collections WHERE id = $1 AND user_id = $2 FOR UPDATE",
+                    )
+                    .bind(item_id)
+                    .bind(user_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                    if let Some(current_name) = current_name {
+                        if normalize_collection_name(&current_name)
+                            != normalize_collection_name(name)
+                        {
+                            lock_and_check_name(
+                                &mut tx,
+                                user_id,
+                                &normalize_collection_name(name),
+                                Some(item_id),
+                            )
+                            .await?;
+                        }
+                    }
+                }
+
                 let result = sqlx::query_file_as!(
                     Collection,
                     "src/queries/collections/update_collection_with_coalesce.sql",
                     item_id,
-                    item.name,
+                    item_name,
                     item.description_text,
                     item.is_open,
                     item.default_mode,
@@ -242,13 +351,13 @@ impl CollectionRepository {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<crate::dtos::collection_dto::CollectionResponse>, sqlx::Error> {
-        let collections = sqlx::query_file_as!(
+        let collections = sqlx::query_as::<
+            _,
             crate::dtos::collection_dto::CollectionResponse,
-            "src/queries/collections/get_followee_collections.sql",
-            follower_id,
-            limit,
-            offset
-        )
+        >(include_str!("../queries/collections/get_followee_collections.sql"))
+        .bind(follower_id)
+        .bind(limit)
+        .bind(offset)
         .fetch_all(pool)
         .await?;
 
@@ -261,13 +370,13 @@ impl CollectionRepository {
         offset: i64,
         requester_id: Option<Uuid>,
     ) -> Result<Vec<crate::dtos::collection_dto::CollectionResponse>, sqlx::Error> {
-        let collections = sqlx::query_file_as!(
+        let collections = sqlx::query_as::<
+            _,
             crate::dtos::collection_dto::CollectionResponse,
-            "src/queries/collections/get_recent_collections.sql",
-            limit,
-            offset,
-            requester_id
-        )
+        >(include_str!("../queries/collections/get_recent_collections.sql"))
+        .bind(limit)
+        .bind(offset)
+        .bind(requester_id)
         .fetch_all(pool)
         .await?;
 

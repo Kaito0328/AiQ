@@ -104,7 +104,9 @@ export function QuizOptions({
       } else {
         // If adding a normal sort, remove RANDOM if it exists
         const filtered = sorts.filter((s) => s.key !== SortKey.RANDOM);
-        onSortChange([...filtered, { key, direction: SortDirection.ASC }]);
+        const initialDirection =
+          key === SortKey.ID ? SortDirection.DESC : SortDirection.ASC;
+        onSortChange([...filtered, { key, direction: initialDirection }]);
       }
     }
   };

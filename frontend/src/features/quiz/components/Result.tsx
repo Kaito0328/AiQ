@@ -27,6 +27,8 @@ interface ResultProps {
   question?: Question;
   userAnswer?: string;
   isOwner?: boolean;
+  isOwnerPending?: boolean;
+  ownerCheckFailed?: boolean;
   onEdit?: () => void;
   fuzzyScore?: number; // 0-1 similarity from AI scorer (fuzzy mode only)
 }
@@ -40,12 +42,15 @@ export function Result({
   question,
   userAnswer,
   isOwner,
+  isOwnerPending = false,
+  ownerCheckFailed = false,
   onEdit,
   fuzzyScore,
 }: ResultProps) {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 
   const handleEditClick = () => {
+    if (isOwnerPending || ownerCheckFailed) return;
     if (isOwner && onEdit) {
       onEdit();
     } else {
@@ -214,10 +219,17 @@ export function Result({
                 color="secondary"
                 size="sm"
                 onClick={handleEditClick}
+                disabled={isOwnerPending || ownerCheckFailed}
                 className="gap-2 text-xs opacity-60 hover:opacity-100"
               >
                 <Edit3 size={14} />
-                {isOwner ? "修正" : "修正提案"}
+                {isOwnerPending
+                  ? "所有者を確認中…"
+                  : ownerCheckFailed
+                    ? "所有者を確認できません"
+                    : isOwner
+                      ? "修正"
+                      : "修正提案"}
               </Button>
             </Flex>
           )}

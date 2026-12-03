@@ -41,12 +41,12 @@ impl CollectionSetRepository {
     pub async fn find_collections_by_set_id(
         pool: &PgPool,
         set_id: Uuid,
-    ) -> Result<Vec<crate::models::collection::Collection>, sqlx::Error> {
-        let collections = sqlx::query_file_as!(
-            crate::models::collection::Collection,
-            "src/queries/collection_sets/find_collections_by_set_id.sql",
-            set_id
-        )
+    ) -> Result<Vec<crate::dtos::collection_set_dto::CollectionSetCollectionResponse>, sqlx::Error> {
+        let collections = sqlx::query_as::<
+            _,
+            crate::dtos::collection_set_dto::CollectionSetCollectionResponse,
+        >(include_str!("../queries/collection_sets/find_collections_by_set_id.sql"))
+        .bind(set_id)
         .fetch_all(pool)
         .await?;
 

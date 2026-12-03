@@ -40,7 +40,7 @@ impl CollectionService {
         pool: &PgPool,
         user_id: Uuid,
         req: CreateCollectionRequest,
-    ) -> Result<Collection, sqlx::Error> {
+    ) -> Result<Collection, crate::repositories::collection::CollectionWriteError> {
         // ※ 必要であればここに「名前が空文字でないか」「長すぎないか」等のバリデーションを追加します
 
         CollectionRepository::create(
@@ -93,7 +93,7 @@ impl CollectionService {
         collection_id: Uuid,
         user_id: Uuid, // 実行者のID
         req: UpdateCollectionRequest,
-    ) -> Result<Collection, sqlx::Error> {
+    ) -> Result<Collection, crate::repositories::collection::CollectionWriteError> {
         // Repository側で「自身の問題集しか更新できない」ようにSQL（WHERE user_id = $5）
         // が組まれているため、他人の問題集IDを渡されても自動的にエラー（NotFound）になります。
         CollectionRepository::update(
@@ -122,9 +122,14 @@ impl CollectionService {
         pool: &PgPool,
         user_id: Uuid,
         req: crate::dtos::collection_dto::BatchCollectionsRequest,
-    ) -> Result<(Vec<Collection>, u64), sqlx::Error> {
+    ) -> Result<
+        (Vec<Collection>, u64),
+        crate::repositories::collection::CollectionWriteError,
+    > {
         let upserted = CollectionRepository::batch_upsert(pool, user_id, req.upsert_items).await?;
-        let deleted = CollectionRepository::batch_delete(pool, user_id, req.delete_ids).await?;
+        let deleted = CollectionRepository::batch_delete(pool, user_id, req.delete_ids)
+            .await
+            .map_err(crate::repositories::collection::CollectionWriteError::from)?;
 
         Ok((upserted, deleted))
     }

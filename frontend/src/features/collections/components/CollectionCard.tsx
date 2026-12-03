@@ -472,11 +472,11 @@ export function CollectionCard({
                 </Stack>
               </Flex>
 
-              <Flex gap="md" align="center" className="shrink-0">
+              <Flex gap="xs" align="center" className="shrink-0 sm:gap-md">
                 {!hideExtras && isOwner && (
                   <Flex
                     gap="xs"
-                    className="opacity-0 group-hover/list-item:opacity-100 transition-opacity ml-2"
+                    className="opacity-100 sm:opacity-0 sm:group-hover/list-item:opacity-100 transition-opacity sm:ml-2"
                   >
                     {onEdit && (
                       <Button
@@ -495,14 +495,24 @@ export function CollectionCard({
                   </Flex>
                 )}
 
-                <Flex className="w-[76px] justify-end">
-                  {renderDifficultyStars(11)}
+                <Flex className="w-9 sm:w-[76px] justify-end">
+                  <Text
+                    variant="xs"
+                    color="secondary"
+                    title={`難易度 ${normalizedDifficulty}/5`}
+                    className="sm:hidden tabular-nums"
+                  >
+                    {normalizedDifficulty}/5
+                  </Text>
+                  <View className="hidden sm:flex">
+                    {renderDifficultyStars(11)}
+                  </View>
                 </Flex>
                 <Flex
                   gap="xs"
                   align="center"
                   justify="end"
-                  className="opacity-70 w-[58px]"
+                  className="opacity-70 w-10 sm:w-[58px]"
                 >
                   <Book size={12} className="text-brand-primary" />
                   <Text variant="xs" color="secondary" className="tabular-nums">

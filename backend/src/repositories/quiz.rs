@@ -8,6 +8,75 @@ use uuid::Uuid;
 pub struct QuizRepository;
 
 impl QuizRepository {
+    /// Save the answer, per-question statistics, and quiz progress as one operation.
+    /// Locking the quiz row prevents two overlapping submissions from answering the
+    /// same item or leaving the answer history and progress out of sync.
+    pub async fn record_answer_atomic(
+        pool: &PgPool,
+        quiz_id: Uuid,
+        user_id_opt: Option<Uuid>,
+        question_id: Uuid,
+        user_answer: Option<String>,
+        is_correct: bool,
+        elapsed_millis: i64,
+    ) -> Result<CasualQuiz, sqlx::Error> {
+        let mut tx = pool.begin().await?;
+        let mut quiz = sqlx::query_as::<_, CasualQuiz>(
+            r#"SELECT id, user_id, filter_node, sort_keys, collection_names,
+                      question_ids, answered_question_ids, total_questions, correct_count,
+                      elapsed_time_millis, preferred_mode, dummy_char_count, is_active,
+                      created_at, updated_at
+               FROM casual_quizzes WHERE id = $1 FOR UPDATE"#,
+        )
+        .bind(quiz_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if (quiz.user_id.is_some() && quiz.user_id != user_id_opt)
+            || !quiz.is_active
+            || !quiz.question_ids.contains(&question_id)
+            || quiz.answered_question_ids.contains(&question_id)
+        {
+            return Err(sqlx::Error::RowNotFound);
+        }
+
+        sqlx::query(include_str!("../queries/quiz/insert_answer.sql"))
+            .bind(quiz_id)
+            .bind(question_id)
+            .bind(user_answer)
+            .bind(is_correct)
+            .execute(&mut *tx)
+            .await?;
+
+        if let Some(user_id) = user_id_opt {
+            sqlx::query(include_str!("../queries/quiz/upsert_stat.sql"))
+                .bind(user_id)
+                .bind(question_id)
+                .bind(is_correct)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        quiz.answered_question_ids.push(question_id);
+        quiz.correct_count += if is_correct { 1 } else { 0 };
+        quiz.elapsed_time_millis += elapsed_millis;
+        quiz.is_active = quiz.answered_question_ids.len() < quiz.question_ids.len();
+
+        let updated = sqlx::query_as::<_, CasualQuiz>(include_str!(
+            "../queries/quiz/update_quiz_progress.sql"
+        ))
+        .bind(quiz.id)
+        .bind(&quiz.answered_question_ids)
+        .bind(quiz.correct_count)
+        .bind(quiz.elapsed_time_millis)
+        .bind(quiz.is_active)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(updated)
+    }
+
     pub async fn create_casual_quiz(
         pool: &PgPool,
         user_id: Option<Uuid>,

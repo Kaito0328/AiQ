@@ -71,17 +71,29 @@ function readInitialQuizState(): InitialQuizState {
     }
 
     const casualQuestions: Question[] = data.questions || [];
-    const answeredCount = data.quiz?.answeredQuestionIds?.length || 0;
+    const answeredIds = new Set<string>(
+      (data.quiz?.answeredQuestionIds || []).map((id: string) => id.toLowerCase()),
+    );
+    const firstUnanswered = casualQuestions.findIndex(
+      (question) => !answeredIds.has(question.id.toLowerCase()),
+    );
+    const answers: AnswerHistory[] = (data.answers || []).flatMap(
+      (answer: { questionId: string; userAnswer: string | null; isCorrect: boolean }) => {
+        const question = casualQuestions.find(
+          (candidate) => candidate.id.toLowerCase() === answer.questionId.toLowerCase(),
+        );
+        return question
+          ? [{ question, userAnswer: answer.userAnswer || "", correct: answer.isCorrect }]
+          : [];
+      },
+    );
 
     return {
       ...defaults,
       questions: casualQuestions,
       quiz: data.quiz || null,
-      currentIndex:
-        answeredCount > 0 && answeredCount < casualQuestions.length
-          ? answeredCount
-          : 0,
-      userAnswers: data.answers || [],
+      currentIndex: firstUnanswered >= 0 ? firstUnanswered : 0,
+      userAnswers: answers,
       isRetry: !!data.isRetry,
     };
   } catch {
@@ -91,6 +103,7 @@ function readInitialQuizState(): InitialQuizState {
 
 export default function QuizPage() {
   const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
 
   const [initialState] = useState<InitialQuizState>(() =>
     readInitialQuizState(),
@@ -111,9 +124,12 @@ export default function QuizPage() {
   const [ownedCollectionIds, setOwnedCollectionIds] = useState<Set<string>>(
     new Set(),
   );
+  const [ownershipStatus, setOwnershipStatus] = useState<
+    "checking" | "owner" | "notOwner" | "error"
+  >("checking");
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [fuzzyScore, setFuzzyScore] = useState<number | null>(null);
-  const { user } = useAuth();
   const scorer = useAiqScorer();
 
   const judgeAnswer = useCallback(
@@ -129,22 +145,42 @@ export default function QuizPage() {
 
   // Check for ownership when question changes
   useEffect(() => {
-    if (!user || !currentQuestion) return;
+    if (authLoading) {
+      setOwnershipStatus("checking");
+      return;
+    }
+    if (!user) {
+      setOwnershipStatus("notOwner");
+      return;
+    }
+    if (!currentQuestion) return;
     const cid = currentQuestion.collectionId;
-    if (!cid || ownedCollectionIds.has(cid)) return;
+    if (!cid) {
+      setOwnershipStatus("notOwner");
+      return;
+    }
+    if (ownedCollectionIds.has(cid)) {
+      setOwnershipStatus("owner");
+      return;
+    }
 
     const checkOwnership = async () => {
+      setOwnershipStatus("checking");
       try {
         const collection = await getCollection(cid);
         if (collection.userId === user.id) {
           setOwnedCollectionIds((prev) => new Set([...prev, cid]));
+          setOwnershipStatus("owner");
+        } else {
+          setOwnershipStatus("notOwner");
         }
       } catch (err) {
         logger.error("Failed to check collection ownership", err);
+        setOwnershipStatus("error");
       }
     };
     checkOwnership();
-  }, [currentQuestion, user, ownedCollectionIds]);
+  }, [currentQuestion?.collectionId, user, authLoading, ownedCollectionIds]);
 
   const handleAnswer = useCallback(
     async (userAnswerText: string) => {
@@ -209,6 +245,7 @@ export default function QuizPage() {
           setCurrentIndex((prev) => prev + 1);
         }
       } else if (quiz || isRetry) {
+        setSubmissionError(null);
         // Casual mode or Retry: Show feedback
         const acceptableAnswers = [...q.correctAnswers];
         if (q.answerRubis && q.answerRubis.length > 0) {
@@ -235,15 +272,11 @@ export default function QuizPage() {
           setFuzzyScore(null);
         }
 
-        setIsCorrect(correct);
-
         const answer: AnswerHistory = {
           question: q,
           userAnswer: userAnswerText,
           correct,
         };
-        setUserAnswers((prev) => [...prev, answer]);
-
         try {
           if (!isRetry && quiz) {
             await submitAnswer(quiz.id, {
@@ -252,8 +285,11 @@ export default function QuizPage() {
               elapsedMillis: 0,
             });
           }
+          setUserAnswers((prev) => [...prev, answer]);
+          setIsCorrect(correct);
         } catch (err) {
           logger.error("Failed to submit casual answer", err);
+          setSubmissionError("回答を保存できませんでした。通信を確認して、もう一度回答してください。");
         }
       }
     },
@@ -424,11 +460,15 @@ export default function QuizPage() {
             isLastQuestion={currentIndex + 1 === questions.length}
             question={currentQuestion}
             userAnswer={userAnswers[userAnswers.length - 1]?.userAnswer}
-            isOwner={ownedCollectionIds.has(currentQuestion.collectionId)}
+            isOwner={ownershipStatus === "owner"}
+            isOwnerPending={ownershipStatus === "checking"}
+            ownerCheckFailed={ownershipStatus === "error"}
             onEdit={() => setIsEditModalOpen(true)}
             fuzzyScore={fuzzyScore ?? undefined}
           />
         ) : (
+          <>
+          {submissionError && <Text color="danger" role="alert">{submissionError}</Text>}
           <QuizForm
             key={currentIndex} // Reset form for each question
             question={currentQuestion}
@@ -444,6 +484,7 @@ export default function QuizPage() {
             dummyCharCount={quiz?.dummyCharCount}
             onSubmitAnswer={handleAnswer}
           />
+          </>
         )}
       </View>
 

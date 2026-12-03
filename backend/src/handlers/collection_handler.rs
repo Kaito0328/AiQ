@@ -108,7 +108,13 @@ pub async fn create_collection(
 ) -> Result<(StatusCode, Json<Collection>), StatusCode> {
     match CollectionService::create_collection(&state.db, claims.user_id(), payload).await {
         Ok(collection) => Ok((StatusCode::CREATED, Json(collection))),
-        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
+        Err(crate::repositories::collection::CollectionWriteError::DuplicateName) => {
+            Err(StatusCode::CONFLICT)
+        }
+        Err(crate::repositories::collection::CollectionWriteError::Database(err)) => {
+            tracing::error!("create_collection failed: {:?}", err);
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
+        }
     }
 }
 pub async fn get_collection(
@@ -140,7 +146,10 @@ pub async fn get_collection(
             Ok((response_headers, Json(collection)).into_response())
         }
         Err(sqlx::Error::RowNotFound) => Err(StatusCode::NOT_FOUND), // 存在しない、または非公開
-        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
+        Err(err) => {
+            tracing::error!(collection_id = %collection_id, error = ?err, "get_collection failed");
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
+        }
     }
 }
 
@@ -166,8 +175,16 @@ pub async fn update_collection(
         .await
     {
         Ok(collection) => Ok(Json(collection)),
-        Err(sqlx::Error::RowNotFound) => Err(StatusCode::FORBIDDEN),
-        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
+        Err(crate::repositories::collection::CollectionWriteError::DuplicateName) => {
+            Err(StatusCode::CONFLICT)
+        }
+        Err(crate::repositories::collection::CollectionWriteError::Database(
+            sqlx::Error::RowNotFound,
+        )) => Err(StatusCode::FORBIDDEN),
+        Err(crate::repositories::collection::CollectionWriteError::Database(err)) => {
+            tracing::error!("update_collection failed: {:?}", err);
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
+        }
     }
 }
 
@@ -196,7 +213,14 @@ pub async fn batch_collections(
         })),
         Err(e) => {
             tracing::error!("Batch Collections error: {:?}", e);
-            Err(StatusCode::INTERNAL_SERVER_ERROR)
+            match e {
+                crate::repositories::collection::CollectionWriteError::DuplicateName => {
+                    Err(StatusCode::CONFLICT)
+                }
+                crate::repositories::collection::CollectionWriteError::Database(_) => {
+                    Err(StatusCode::INTERNAL_SERVER_ERROR)
+                }
+            }
         }
     }
 }

@@ -7,9 +7,9 @@ export function useCollectionSet(setId: string | undefined) {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const refresh = async () => {
+    const refresh = async (showLoading = true) => {
         if (!setId) return;
-        setLoading(true);
+        if (showLoading) setLoading(true);
         try {
             const resp = await getSet(setId);
             setData(resp);
@@ -17,7 +17,7 @@ export function useCollectionSet(setId: string | undefined) {
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Failed to fetch collection set');
         } finally {
-            setLoading(false);
+            if (showLoading) setLoading(false);
         }
     };
 
@@ -31,11 +31,27 @@ export function useCollectionSet(setId: string | undefined) {
         await refresh();
     };
 
+    const addCollections = async (collectionIds: string[], firstDisplayOrder: number) => {
+        if (!setId || collectionIds.length === 0) return collectionIds;
+
+        const results = await Promise.allSettled(
+            collectionIds.map((collectionId, index) =>
+                addCollectionToSet(setId, {
+                    collectionId,
+                    displayOrder: firstDisplayOrder + index,
+                }),
+            ),
+        );
+        await refresh(false);
+
+        return collectionIds.filter((_, index) => results[index].status === 'rejected');
+    };
+
     const removeCollection = async (collectionId: string) => {
         if (!setId) return;
         await removeCollectionFromSet(setId, collectionId);
         await refresh();
     };
 
-    return { set: data?.set, collections: data?.collections || [], loading, error, refresh, addCollection, removeCollection };
+    return { set: data?.set, collections: data?.collections || [], loading, error, refresh, addCollection, addCollections, removeCollection };
 }

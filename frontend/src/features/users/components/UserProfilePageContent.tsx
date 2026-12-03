@@ -267,9 +267,14 @@ export function UserProfilePageContent({
 
       {showCreateSetForm && (
         <CollectionSetForm
-          onSuccess={() => {
+          onSuccess={(createdSet) => {
             setShowCreateSetForm(false);
+            if (createdSet.id.startsWith("local-set-")) {
+              refreshSets();
+              return;
+            }
             refreshSets();
+            router.push(`/collection-sets/${createdSet.id}`);
           }}
           onCancel={() => setShowCreateSetForm(false)}
         />

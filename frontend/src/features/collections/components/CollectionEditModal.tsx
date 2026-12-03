@@ -18,6 +18,7 @@ import AppConfig from "@/src/app_config";
 import { useCollectionMutations } from "../hooks/useCollectionMutations";
 import { DifficultyStarsInput } from "./DifficultyStarsInput";
 import { useToast } from "@/src/shared/contexts/ToastContext";
+import { ApiError } from "@/src/shared/api/error";
 
 const MAX_TAG_LENGTH = 10;
 const MAX_TAGS = 10;
@@ -92,8 +93,12 @@ export function CollectionEditModal({
       onUpdated(updated);
     } catch (err) {
       logger.error("コレクション更新に失敗", err);
-      setError("更新に失敗しました");
-      showToast({ message: "更新に失敗しました", variant: "danger" });
+      const message =
+        err instanceof ApiError && err.status === 409
+          ? "同じ名前（空白を整えた後）が既に登録されています"
+          : "更新に失敗しました";
+      setError(message);
+      showToast({ message, variant: "danger" });
     } finally {
       setLoading(false);
     }

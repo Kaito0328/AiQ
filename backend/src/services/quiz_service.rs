@@ -109,7 +109,17 @@ impl QuizService {
             pool,
             user_id_opt,
             req.filter_node.map(|n| serde_json::to_value(n).unwrap()),
-            req.sorts.into_iter().map(|s| format!("{}:{}", s.key, s.direction.unwrap_or_else(|| "ASC".to_string()))).collect(),
+            req.sorts
+                .into_iter()
+                .map(|s| {
+                    let default_direction = if s.key.eq_ignore_ascii_case("ID") {
+                        "DESC"
+                    } else {
+                        "ASC"
+                    };
+                    format!("{}:{}", s.key, s.direction.unwrap_or_else(|| default_direction.to_string()))
+                })
+                .collect(),
             collection_names,
             question_ids,
             selected.len() as i32,
@@ -132,7 +142,7 @@ impl QuizService {
         elapsed_millis: i64,
     ) -> Result<CasualQuiz, AppError> {
         // Get the quiz
-        let mut quiz = QuizRepository::find_by_id(pool, quiz_id)
+        let quiz = QuizRepository::find_by_id(pool, quiz_id)
             .await
             .map_err(|_| AppError::InternalServerError("Quiz not found".to_string()))?;
 
@@ -176,44 +186,19 @@ impl QuizService {
             None => false,
         };
 
-        // Insert answer
-        QuizRepository::insert_answer(pool, quiz_id, question_id, user_answer.clone(), is_correct)
-            .await
-            .map_err(|e| {
-                AppError::InternalServerError(format!("Failed to insert answer: {}", e))
-            })?;
-
-        // Update user stats
-        if let Some(uid) = user_id_opt {
-            QuizRepository::upsert_user_question_stat(pool, uid, question_id, is_correct)
-                .await
-                .map_err(|e| {
-                    AppError::InternalServerError(format!("Failed to update stats: {}", e))
-                })?;
-        }
-
-        // Update quiz progress
-        quiz.answered_question_ids.push(question_id);
-        if is_correct {
-            quiz.correct_count += 1;
-        }
-        quiz.elapsed_time_millis += elapsed_millis;
-
-        if quiz.answered_question_ids.len() == quiz.question_ids.len() {
-            quiz.is_active = false;
-        }
-
-        let updated_quiz = QuizRepository::update_progress(
+        // Commit answer history, statistics, and progress together to keep resume state consistent.
+        let updated_quiz = QuizRepository::record_answer_atomic(
             pool,
-            quiz.id,
-            quiz.answered_question_ids,
-            quiz.correct_count,
-            quiz.elapsed_time_millis,
-            quiz.is_active,
+            quiz_id,
+            user_id_opt,
+            question_id,
+            user_answer,
+            is_correct,
+            elapsed_millis,
         )
         .await
         .map_err(|e| {
-            AppError::InternalServerError(format!("Failed to update quiz progress: {}", e))
+            AppError::InternalServerError(format!("Failed to save quiz answer: {}", e))
         })?;
 
         Ok(updated_quiz)

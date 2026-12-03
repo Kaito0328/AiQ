@@ -26,6 +26,8 @@ import { EditRequestModal } from "@/src/features/questions/components/EditReques
 import { QuizOptionsModal } from "@/src/features/quiz/components/QuizOptionsModal";
 import { RankingQuizResultDto } from "@/src/features/quiz/api";
 import { QuizMode } from "@/src/entities/quiz";
+import { getCollection } from "@/src/features/collections/api";
+import { useAuth } from "@/src/shared/auth/useAuth";
 
 export default function QuizScorePage() {
   const router = useRouter();
@@ -41,6 +43,56 @@ export default function QuizScorePage() {
   const [retryOnlyMistakes, setRetryOnlyMistakes] = useState(false);
   const [preferredMode, setPreferredMode] = useState<QuizMode>("text");
   const [dummyCharCount, setDummyCharCount] = useState(6);
+  const { user, loading: authLoading } = useAuth();
+  const [collectionOwnership, setCollectionOwnership] = useState<
+    Record<string, "checking" | "owner" | "notOwner" | "error">
+  >({});
+
+  useEffect(() => {
+    if (authLoading || answers.length === 0) return;
+
+    const collectionIds = Array.from(
+      new Set(
+        answers
+          .map((answer) => answer.question.collectionId)
+          .filter((id): id is string => !!id),
+      ),
+    );
+
+    if (!user) {
+      setCollectionOwnership(
+        Object.fromEntries(collectionIds.map((id) => [id, "notOwner"])),
+      );
+      return;
+    }
+
+    let cancelled = false;
+    setCollectionOwnership((current) => ({
+      ...current,
+      ...Object.fromEntries(collectionIds.map((id) => [id, "checking"])),
+    }));
+
+    void Promise.all(
+      collectionIds.map(async (id) => {
+        try {
+          const collection = await getCollection(id);
+          return [id, collection.userId === user.id ? "owner" : "notOwner"] as const;
+        } catch {
+          return [id, "error"] as const;
+        }
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      setCollectionOwnership((current) => ({
+        ...current,
+        ...Object.fromEntries(results),
+      }));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [answers, authLoading, user]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -292,10 +344,31 @@ export default function QuizScorePage() {
                           variant="ghost"
                           size="sm"
                           className="h-7 px-2 text-[10px] gap-1 text-brand-primary hover:bg-brand-primary/10 border border-brand-primary/10"
+                          disabled={
+                            !answer.question.collectionId ||
+                            !["owner", "notOwner"].includes(
+                              collectionOwnership[
+                                answer.question.collectionId ?? ""
+                              ] ?? "checking",
+                            )
+                          }
                           onClick={() => setSelectedQuestion(answer.question)}
                         >
                           <MessageSquare size={12} />
-                          修正提案
+                          {!answer.question.collectionId ||
+                          collectionOwnership[
+                            answer.question.collectionId ?? ""
+                          ] === "error"
+                            ? "所有者を確認できません"
+                            : collectionOwnership[
+                                  answer.question.collectionId ?? ""
+                                ] === "owner"
+                              ? "編集"
+                              : collectionOwnership[
+                                    answer.question.collectionId ?? ""
+                                  ] === "notOwner"
+                                ? "修正提案"
+                                : "所有者確認中…"}
                         </Button>
                       </Flex>
                       <Flex gap="lg" align="center" wrap={true}>
@@ -333,6 +406,19 @@ export default function QuizScorePage() {
         <EditRequestModal
           question={selectedQuestion}
           onClose={() => setSelectedQuestion(null)}
+          isOwner={
+            !!selectedQuestion.collectionId &&
+            collectionOwnership[selectedQuestion.collectionId] === "owner"
+          }
+          onDirectUpdate={(updates) => {
+            setAnswers((current) =>
+              current.map((answer) =>
+                answer.question.id === selectedQuestion.id
+                  ? { ...answer, question: { ...answer.question, ...updates } }
+                  : answer,
+              ),
+            );
+          }}
         />
       )}
 

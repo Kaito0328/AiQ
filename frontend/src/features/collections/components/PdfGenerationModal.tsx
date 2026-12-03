@@ -21,6 +21,11 @@ import {
 } from "lucide-react";
 import { useAiGeneration } from "../hooks/useAiGeneration";
 import { useToast } from "@/src/shared/contexts/ToastContext";
+import {
+  isPdfFile,
+  MAX_PDF_SIZE_BYTES,
+  readPdfAsBase64,
+} from "@/src/shared/utils/pdf";
 
 interface PdfGenerationModalProps {
   isOpen: boolean;
@@ -43,21 +48,10 @@ export function PdfGenerationModal({
   );
   const [count, setCount] = useState(5);
   const [explanationLanguage, setExplanationLanguage] = useState("");
+  const [isPreparingPdf, setIsPreparingPdf] = useState(false);
   const { showToast } = useToast();
   const { generate, reset, status, message, generatedQuestions } =
     useAiGeneration(collectionId);
-
-  const convertToBase64 = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.readAsDataURL(file);
-      reader.onload = () => {
-        const base64 = reader.result as string;
-        resolve(base64.split(",")[1]); // metadata部分は削除
-      };
-      reader.onerror = (error) => reject(error);
-    });
-  };
 
   const handleGenerate = async () => {
     if (!file) {
@@ -68,8 +62,9 @@ export function PdfGenerationModal({
       return;
     }
 
+    setIsPreparingPdf(true);
     try {
-      const pdfBase64 = await convertToBase64(file);
+      const pdfBase64 = await readPdfAsBase64(file);
       generate({
         prompt,
         count,
@@ -80,15 +75,27 @@ export function PdfGenerationModal({
     } catch (err) {
       logger.error(err);
       showToast({
-        message: "ファイルの読み込みに失敗しました",
+        message:
+          err instanceof Error ? err.message : "ファイルの読み込みに失敗しました",
         variant: "danger",
       });
+    } finally {
+      setIsPreparingPdf(false);
     }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
-    if (selectedFile && selectedFile.type === "application/pdf") {
+    e.target.value = "";
+    if (selectedFile && isPdfFile(selectedFile)) {
+      if (selectedFile.size > MAX_PDF_SIZE_BYTES) {
+        setFile(null);
+        showToast({
+          message: "PDFは10MB以下のファイルを選択してください。",
+          variant: "warning",
+        });
+        return;
+      }
       setFile(selectedFile);
     } else {
       showToast({
@@ -123,7 +130,8 @@ export function PdfGenerationModal({
               variant="solid"
               color="primary"
               onClick={handleGenerate}
-              disabled={!file}
+              disabled={!file || isPreparingPdf}
+              loading={isPreparingPdf}
               className="gap-2"
             >
               <FileText size={18} />
@@ -154,7 +162,7 @@ export function PdfGenerationModal({
                 <input
                   id="pdf-upload-input"
                   type="file"
-                  accept=".pdf"
+                  accept="application/pdf,.pdf"
                   className="hidden"
                   onChange={handleFileChange}
                 />

@@ -73,7 +73,7 @@ export function CollectionSetCard({
           >
             <FolderOpen size={24} />
           </View>
-          <Stack gap="none" className="flex-1 pr-16">
+          <Stack gap="none" className="flex-1 pr-24">
             <Flex gap="xs" align="center">
               <Text
                 weight="bold"
@@ -218,19 +218,21 @@ export function CollectionSetCard({
   );
 
   return (
-    <View className="relative group h-full">
-      <View zIndex="docked" className="absolute top-2 right-2">
+    <View className="relative isolate group h-full">
+      <View zIndex="popover" className="absolute top-2 right-2 pointer-events-auto">
         <Flex gap="sm">
           {onEdit && (
             <Button
               size="sm"
               variant="ghost"
-              className="p-2 h-auto rounded-full text-brand-primary bg-brand-primary/5 hover:bg-brand-primary/20 shadow-sm transition-all active:scale-90"
+              className="p-2 h-auto rounded-full text-brand-primary bg-white hover:bg-brand-primary/10 shadow-md transition-all active:scale-90"
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 onEdit(set.id);
               }}
+              title="セットを編集"
+              aria-label="セットを編集"
             >
               <Edit size={16} strokeWidth={2.5} />
             </Button>
@@ -240,7 +242,7 @@ export function CollectionSetCard({
               size="sm"
               variant="ghost"
               color="danger"
-              className="p-2 h-auto rounded-full text-brand-danger bg-brand-danger/5 hover:bg-brand-danger/20 shadow-sm transition-all active:scale-90"
+              className="p-2 h-auto rounded-full text-brand-danger bg-white hover:bg-brand-danger/10 shadow-md transition-all active:scale-90"
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -248,6 +250,8 @@ export function CollectionSetCard({
                   onDelete(set.id);
                 }
               }}
+              title="セットを削除"
+              aria-label="セットを削除"
             >
               <Trash2 size={16} strokeWidth={2.5} />
             </Button>

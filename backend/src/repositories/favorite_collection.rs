@@ -42,11 +42,10 @@ impl FavoriteCollectionRepository {
         pool: &PgPool,
         user_id: Uuid,
     ) -> Result<Vec<CollectionResponse>, AppError> {
-        let collections = sqlx::query_file_as!(
-            CollectionResponse,
-            "src/queries/favorite_collections/list_by_user.sql",
-            user_id
-        )
+        let collections = sqlx::query_as::<_, CollectionResponse>(include_str!(
+            "../queries/favorite_collections/list_by_user.sql"
+        ))
+        .bind(user_id)
         .fetch_all(pool)
         .await?;
 

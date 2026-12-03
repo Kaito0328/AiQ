@@ -77,14 +77,25 @@ pub async fn resume_quiz(
 
     let mut questions = Vec::new();
     for &q_id in &quiz.question_ids {
-        if let Ok(q) = QuestionRepository::find_by_id(&state.db, q_id).await {
-            questions.push(q);
-        }
+        let question = QuestionRepository::find_by_id(&state.db, q_id)
+            .await
+            .map_err(|err| {
+                tracing::error!("Failed to load question {q_id} for quiz resume: {err}");
+                crate::error::AppError::InternalServerError(
+                    "クイズの問題を読み込めませんでした。".into(),
+                )
+            })?;
+        questions.push(question);
     }
 
     let answers = QuizRepository::find_answers_by_quiz_id(&state.db, quiz_id)
         .await
-        .unwrap_or_default();
+        .map_err(|err| {
+            tracing::error!("Failed to load answers for quiz resume: {err}");
+            crate::error::AppError::InternalServerError(
+                "クイズの回答履歴を読み込めませんでした。".into(),
+            )
+        })?;
     let answers_outputs = answers.into_iter().map(Into::into).collect();
 
     let response = QuizResumeResponse {
